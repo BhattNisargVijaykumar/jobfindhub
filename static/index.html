@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JobFind Hub — Unified Multi-Portal Job Aggregator</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon">⚡</span>
+      <div>
+        <h1>JobFind Hub</h1>
+        <p class="subtitle">Multi-Portal Job Search &amp; Application Tracker</p>
+      </div>
+    </div>
+    <nav class="nav-tabs">
+      <button class="tab-btn active" data-tab="jobs">Jobs Feed</button>
+      <button class="tab-btn" data-tab="portals">Portals &amp; Credentials</button>
+      <button class="tab-btn" data-tab="profile">Apply Profile</button>
+    </nav>
+    <div class="topbar-actions">
+      <button id="syncAllBtn" class="btn btn-primary">
+        <span class="btn-icon">↻</span> Sync All Portals
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- JOBS FEED TAB -->
+    <section id="tab-jobs" class="tab-panel active">
+      <div class="stats-bar" id="statsBar"></div>
+
+      <div class="filter-bar">
+        <input id="searchInput" type="search" placeholder="Search title, company, skills..." />
+        <select id="portalFilter">
+          <option value="">All Portals</option>
+        </select>
+        <select id="statusFilter">
+          <option value="all">All Statuses</option>
+          <option value="new">New</option>
+          <option value="saved">Saved</option>
+          <option value="applied">Applied</option>
+          <option value="interview">Interview</option>
+          <option value="rejected">Rejected</option>
+          <option value="archived">Archived</option>
+        </select>
+        <label class="checkbox-pill">
+          <input type="checkbox" id="remoteFilter" />
+          <span>Remote Only</span>
+        </label>
+        <button id="clearFiltersBtn" class="btn btn-ghost">Reset</button>
+      </div>
+
+      <div class="jobs-workspace">
+        <div class="jobs-list" id="jobsList">
+          <div class="empty-state">Loading jobs...</div>
+        </div>
+        <div class="job-detail" id="jobDetail">
+          <div class="empty-state">Select a job on the left to review details and apply.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PORTALS TAB -->
+    <section id="tab-portals" class="tab-panel">
+      <div class="section-header">
+        <div>
+          <h2>Configured Job Portals</h2>
+          <p class="muted">
+            Add or configure portals dynamically. Credentials (ID, password, session cookies) are encrypted locally with Fernet.
+          </p>
+        </div>
+        <button id="addPortalBtn" class="btn btn-primary">+ Add Portal</button>
+      </div>
+      <div class="portals-grid" id="portalsGrid"></div>
+    </section>
+
+    <!-- PROFILE TAB -->
+    <section id="tab-profile" class="tab-panel">
+      <div class="section-header">
+        <div>
+          <h2>Quick-Apply Profile</h2>
+          <p class="muted">
+            Save your details and cover letter template for 1-click copy when applying across LinkedIn, Himalayas, Upwork, and custom portals.
+          </p>
+        </div>
+      </div>
+      <form id="profileForm" class="card form-grid">
+        <div class="form-group">
+          <label for="profName">Full Name</label>
+          <input id="profName" type="text" placeholder="Jane Doe" />
+        </div>
+        <div class="form-group">
+          <label for="profEmail">Email</label>
+          <input id="profEmail" type="email" placeholder="jane@example.com" />
+        </div>
+        <div class="form-group">
+          <label for="profPhone">Phone</label>
+          <input id="profPhone" type="text" placeholder="+1 555 0100" />
+        </div>
+        <div class="form-group">
+          <label for="profLinkedin">LinkedIn URL</label>
+          <input id="profLinkedin" type="url" placeholder="https://linkedin.com/in/..." />
+        </div>
+        <div class="form-group">
+          <label for="profPortfolio">Portfolio / GitHub URL</label>
+          <input id="profPortfolio" type="url" placeholder="https://github.com/..." />
+        </div>
+        <div class="form-group">
+          <label for="profSkills">Core Skills</label>
+          <input id="profSkills" type="text" placeholder="Python, FastAPI, React, PostgreSQL" />
+        </div>
+        <div class="form-group full-width">
+          <label for="profKeywords">Default Search Keywords</label>
+          <input id="profKeywords" type="text" placeholder="python, backend, remote" />
+        </div>
+        <div class="form-group full-width">
+          <label for="profCoverLetter">
+            Cover Letter Template
+            <span class="muted">(supports {{title}}, {{company}}, {{skills}}, {{full_name}})</span>
+          </label>
+          <textarea id="profCoverLetter" rows="7"></textarea>
+        </div>
+        <div class="form-actions full-width">
+          <button type="submit" class="btn btn-primary">Save Profile</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <!-- PORTAL MODAL -->
+  <div id="portalModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h3 id="modalTitle">Add Job Portal</h3>
+        <button id="closeModalBtn" class="btn btn-ghost">✕</button>
+      </div>
+      <form id="portalForm" class="form-grid">
+        <input type="hidden" id="portalId" />
+        <div class="form-group">
+          <label for="portalName">Portal Name *</label>
+          <input id="portalName" type="text" required placeholder="e.g. LinkedIn Python" />
+        </div>
+        <div class="form-group">
+          <label for="portalAdapter">Portal Type *</label>
+          <select id="portalAdapter" required></select>
+        </div>
+        <div class="form-group full-width">
+          <small id="adapterHint" class="muted"></small>
+        </div>
+        <div class="form-group full-width">
+          <label for="portalBaseUrl">Base / Feed / API URL</label>
+          <input id="portalBaseUrl" type="url" placeholder="https://..." />
+        </div>
+        <div class="form-group">
+          <label for="portalQuery">Search Keywords</label>
+          <input id="portalQuery" type="text" placeholder="python, fastapi, backend" />
+        </div>
+        <div class="form-group">
+          <label for="portalLocation">Location</label>
+          <input id="portalLocation" type="text" placeholder="Remote, USA, Europe..." />
+        </div>
+        <div class="form-group">
+          <label for="portalUsername">Login ID / Email / Username</label>
+          <input id="portalUsername" type="text" autocomplete="off" placeholder="Optional" />
+        </div>
+        <div class="form-group">
+          <label for="portalPassword">Password</label>
+          <input id="portalPassword" type="password" autocomplete="new-password" placeholder="Leave blank to keep existing" />
+        </div>
+        <div class="form-group full-width">
+          <label for="portalToken">Session Cookie / Bearer Token (e.g. LinkedIn li_at)</label>
+          <input id="portalToken" type="password" autocomplete="off" placeholder="Optional encrypted cookie or API token" />
+        </div>
+        <div class="form-group full-width">
+          <label for="portalExtra">Extra Config (JSON)</label>
+          <textarea id="portalExtra" rows="3" placeholder='{"limit": 30}'></textarea>
+        </div>
+        <div class="form-group full-width row-inline">
+          <label class="checkbox-pill">
+            <input type="checkbox" id="portalEnabled" checked />
+            <span>Enabled for Sync</span>
+          </label>
+          <label class="checkbox-pill" id="clearCredsWrap">
+            <input type="checkbox" id="portalClearCreds" />
+            <span>Clear Saved Credentials</span>
+          </label>
+        </div>
+        <div class="form-actions full-width">
+          <button type="button" id="cancelModalBtn" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Portal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
