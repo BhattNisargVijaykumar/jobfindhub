@@ -27,7 +27,8 @@ async def lifespan(_: FastAPI):
 db.init_db()
 
 app = FastAPI(title="JobFind Hub", version="1.0.0", lifespan=lifespan)
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 class PortalCreate(BaseModel):
@@ -77,6 +78,7 @@ class ProfileUpdate(BaseModel):
 
 
 @app.get("/")
+@app.get("/api/index")
 async def index():
     return FileResponse(STATIC_DIR / "index.html")
 
