@@ -1,53 +1,30 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from cryptography.fernet import Fernet, InvalidToken
-
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "jobs.db"
-KEY_PATH = BASE_DIR / ".secret.key"
+
+
+def _resolve_data_dir() -> Path:
+    if os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+        data_dir = Path("/tmp/jobfindhub")
+        data_dir.mkdir(parents=True, exist_ok=True)
+        return data_dir
+    return BASE_DIR
+
+
+DATA_DIR = _resolve_data_dir()
+DB_PATH = DATA_DIR / "jobs.db"
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _get_fernet() -> Fernet:
-    if KEY_PATH.exists():
-        key = KEY_PATH.read_bytes().strip()
-    else:
-        key = Fernet.generate_key()
-        KEY_PATH.write_bytes(key)
-    return Fernet(key)
-
-
-def encrypt_secret(value: str | None) -> str:
-    if not value:
-        return ""
-    return _get_fernet().encrypt(value.encode("utf-8")).decode("utf-8")
-
-
-def decrypt_secret(token: str | None) -> str:
-    if not token:
-        return ""
-    try:
-        return _get_fernet().decrypt(token.encode("utf-8")).decode("utf-8")
-    except InvalidToken:
-        return ""
-
-
-def mask_secret(value: str) -> str:
-    if not value:
-        return ""
-    if len(value) <= 4:
-        return "••••"
-    return f"{value[:2]}{'•' * min(8, len(value) - 4)}{value[-2:]}"
 
 
 @contextmanager
@@ -286,26 +263,19 @@ def init_db() -> None:
             )
 
 
-def _portal_row_to_dict(row: sqlite3.Row, include_secrets: bool = False) -> dict[str, Any]:
-    username = decrypt_secret(row["username_enc"])
-    password = decrypt_secret(row["password_enc"])
-    token = decrypt_secret(row["session_token_enc"])
+def _portal_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     try:
         extra = json.loads(row["extra_config"] or "{}")
     except json.JSONDecodeError:
         extra = {}
 
-    data: dict[str, Any] = {
+    return {
         "id": row["id"],
         "name": row["name"],
         "slug": row["slug"],
         "adapter_type": row["adapter_type"],
         "base_url": row["base_url"],
         "enabled": bool(row["enabled"]),
-        "has_credentials": bool(username or password or token),
-        "username_masked": mask_secret(username),
-        "password_set": bool(password),
-        "session_token_set": bool(token),
         "search_query": row["search_query"],
         "location": row["location"],
         "extra_config": extra,
@@ -314,25 +284,20 @@ def _portal_row_to_dict(row: sqlite3.Row, include_secrets: bool = False) -> dict
         "last_sync_message": row["last_sync_message"],
         "created_at": row["created_at"],
     }
-    if include_secrets:
-        data["username"] = username
-        data["password"] = password
-        data["session_token"] = token
-    return data
 
 
-def list_portals(include_secrets: bool = False) -> list[dict[str, Any]]:
+def list_portals() -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM portals ORDER BY id ASC").fetchall()
-        return [_portal_row_to_dict(r, include_secrets=include_secrets) for r in rows]
+        return [_portal_row_to_dict(r) for r in rows]
 
 
-def get_portal(portal_id: int, include_secrets: bool = False) -> dict[str, Any] | None:
+def get_portal(portal_id: int) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM portals WHERE id = ?", (portal_id,)).fetchone()
         if not row:
             return None
-        return _portal_row_to_dict(row, include_secrets=include_secrets)
+        return _portal_row_to_dict(row)
 
 
 def create_portal(payload: dict[str, Any]) -> dict[str, Any]:
@@ -356,7 +321,7 @@ def create_portal(payload: dict[str, Any]) -> dict[str, Any]:
                 name, slug, adapter_type, base_url, enabled,
                 username_enc, password_enc, session_token_enc,
                 search_query, location, extra_config, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?)
             """,
             (
                 name,
@@ -364,9 +329,6 @@ def create_portal(payload: dict[str, Any]) -> dict[str, Any]:
                 payload["adapter_type"],
                 payload.get("base_url", "").strip(),
                 1 if payload.get("enabled", True) else 0,
-                encrypt_secret(payload.get("username", "")),
-                encrypt_secret(payload.get("password", "")),
-                encrypt_secret(payload.get("session_token", "")),
                 payload.get("search_query", "").strip(),
                 payload.get("location", "").strip(),
                 json.dumps(payload.get("extra_config") or {}),
@@ -383,28 +345,6 @@ def update_portal(portal_id: int, payload: dict[str, Any]) -> dict[str, Any] | N
         if not row:
             return None
 
-        username_enc = (
-            encrypt_secret(payload["username"])
-            if "username" in payload and payload["username"] is not None
-            else row["username_enc"]
-        )
-        password_enc = (
-            encrypt_secret(payload["password"])
-            if "password" in payload and payload["password"] != ""
-            else row["password_enc"]
-        )
-        token_enc = (
-            encrypt_secret(payload["session_token"])
-            if "session_token" in payload and payload["session_token"] != ""
-            else row["session_token_enc"]
-        )
-
-        # Allow explicit clearing of credentials
-        if payload.get("clear_credentials"):
-            username_enc = ""
-            password_enc = ""
-            token_enc = ""
-
         extra_cfg = (
             json.dumps(payload["extra_config"])
             if "extra_config" in payload and payload["extra_config"] is not None
@@ -418,9 +358,9 @@ def update_portal(portal_id: int, payload: dict[str, Any]) -> dict[str, Any] | N
                 adapter_type = ?,
                 base_url = ?,
                 enabled = ?,
-                username_enc = ?,
-                password_enc = ?,
-                session_token_enc = ?,
+                username_enc = '',
+                password_enc = '',
+                session_token_enc = '',
                 search_query = ?,
                 location = ?,
                 extra_config = ?
@@ -431,9 +371,6 @@ def update_portal(portal_id: int, payload: dict[str, Any]) -> dict[str, Any] | N
                 payload.get("adapter_type", row["adapter_type"]),
                 payload.get("base_url", row["base_url"]).strip(),
                 1 if payload.get("enabled", bool(row["enabled"])) else 0,
-                username_enc,
-                password_enc,
-                token_enc,
                 payload.get("search_query", row["search_query"]).strip(),
                 payload.get("location", row["location"]).strip(),
                 extra_cfg,

@@ -23,6 +23,9 @@ async def lifespan(_: FastAPI):
     yield
 
 
+# Also initialize eagerly for serverless runtimes (e.g. Vercel) where lifespan may not fire on cold start
+db.init_db()
+
 app = FastAPI(title="JobFind Hub", version="1.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -32,9 +35,6 @@ class PortalCreate(BaseModel):
     adapter_type: str
     base_url: str = ""
     enabled: bool = True
-    username: str = ""
-    password: str = ""
-    session_token: str = ""
     search_query: str = ""
     location: str = ""
     extra_config: dict[str, Any] = Field(default_factory=dict)
@@ -45,13 +45,19 @@ class PortalUpdate(BaseModel):
     adapter_type: str | None = None
     base_url: str | None = None
     enabled: bool | None = None
-    username: str | None = None
-    password: str | None = None
-    session_token: str | None = None
-    clear_credentials: bool = False
     search_query: str | None = None
     location: str | None = None
     extra_config: dict[str, Any] | None = None
+
+
+class SyncCredentials(BaseModel):
+    username: str = ""
+    password: str = ""
+    session_token: str = ""
+
+
+class SyncAllRequest(BaseModel):
+    credentials: dict[str, SyncCredentials] = Field(default_factory=dict)
 
 
 class JobStatusUpdate(BaseModel):
@@ -87,7 +93,7 @@ async def list_adapters():
 
 @app.get("/api/portals")
 async def list_portals():
-    return {"portals": db.list_portals(include_secrets=False)}
+    return {"portals": db.list_portals()}
 
 
 @app.post("/api/portals")
@@ -116,10 +122,19 @@ async def delete_portal(portal_id: int):
     return {"deleted": True}
 
 
-async def _sync_single_portal(portal_id: int) -> dict[str, Any]:
-    portal = db.get_portal(portal_id, include_secrets=True)
+async def _sync_single_portal(
+    portal_id: int,
+    creds: SyncCredentials | None = None,
+) -> dict[str, Any]:
+    portal = db.get_portal(portal_id)
     if portal is None:
         return {"portal_id": portal_id, "status": "error", "message": "Portal not found", "inserted": 0, "updated": 0}
+
+    # Inject device-local credentials only in memory for this sync call (never persisted on server)
+    if creds is not None:
+        portal["username"] = creds.username
+        portal["password"] = creds.password
+        portal["session_token"] = creds.session_token
 
     adapter = get_adapter(portal["adapter_type"])
     if adapter is None:
@@ -145,20 +160,23 @@ async def _sync_single_portal(portal_id: int) -> dict[str, Any]:
 
 
 @app.post("/api/portals/{portal_id}/sync")
-async def sync_portal(portal_id: int):
+async def sync_portal(portal_id: int, creds: SyncCredentials | None = None):
     portal = db.get_portal(portal_id)
     if portal is None:
         raise HTTPException(status_code=404, detail="Portal not found")
-    summary = await _sync_single_portal(portal_id)
+    summary = await _sync_single_portal(portal_id, creds)
     return {"sync": summary, "portal": db.get_portal(portal_id)}
 
 
 @app.post("/api/sync-all")
-async def sync_all_portals():
+async def sync_all_portals(payload: SyncAllRequest | None = None):
     portals = [p for p in db.list_portals() if p["enabled"]]
     if not portals:
         return {"results": [], "message": "No enabled portals to sync."}
-    results = await asyncio.gather(*[_sync_single_portal(p["id"]) for p in portals])
+    cred_map = payload.credentials if payload else {}
+    results = await asyncio.gather(
+        *[_sync_single_portal(p["id"], cred_map.get(str(p["id"]))) for p in portals]
+    )
     return {"results": results}
 
 

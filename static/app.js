@@ -1,3 +1,49 @@
+const CREDS_STORAGE_KEY = "jobfindhub_portal_creds";
+
+function getDeviceCredsMap() {
+  try {
+    return JSON.parse(localStorage.getItem(CREDS_STORAGE_KEY) || "{}");
+  } catch (_) {
+    return {};
+  }
+}
+
+function getPortalDeviceCreds(slug) {
+  if (!slug) return {};
+  const all = getDeviceCredsMap();
+  return all[slug] || {};
+}
+
+function setPortalDeviceCreds(slug, creds) {
+  if (!slug) return;
+  const all = getDeviceCredsMap();
+  const current = all[slug] || {};
+  const next = {
+    username: creds.username !== undefined ? creds.username : (current.username || ""),
+    password: creds.password !== undefined && creds.password !== "" ? creds.password : (current.password || ""),
+    session_token: creds.session_token !== undefined && creds.session_token !== "" ? creds.session_token : (current.session_token || ""),
+  };
+  if (!next.username && !next.password && !next.session_token) {
+    delete all[slug];
+  } else {
+    all[slug] = next;
+  }
+  localStorage.setItem(CREDS_STORAGE_KEY, JSON.stringify(all));
+}
+
+function clearPortalDeviceCreds(slug) {
+  if (!slug) return;
+  const all = getDeviceCredsMap();
+  delete all[slug];
+  localStorage.setItem(CREDS_STORAGE_KEY, JSON.stringify(all));
+}
+
+function maskSecret(val) {
+  if (!val) return "";
+  if (val.length <= 4) return "••••";
+  return `${val.slice(0, 2)}${"•".repeat(Math.min(8, val.length - 4))}${val.slice(-2)}`;
+}
+
 const state = {
   adapters: [],
   portals: [],
@@ -94,8 +140,16 @@ function renderStats() {
 function renderPortalFilter() {
   const sel = document.getElementById("portalFilter");
   const current = sel.value;
-  sel.innerHTML = `<option value="">All Portals</option>` +
-    state.portals.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("");
+  const countMap = {};
+  (state.stats.by_portal || []).forEach((item) => {
+    countMap[item.portal_id] = item.count || 0;
+  });
+  const total = state.stats.total || 0;
+  sel.innerHTML =
+    `<option value="">All Portals (${total})</option>` +
+    state.portals
+      .map((p) => `<option value="${p.id}">${escapeHtml(p.name)} (${countMap[p.id] || 0})</option>`)
+      .join("");
   sel.value = current;
 }
 
@@ -279,9 +333,11 @@ function renderPortals() {
           : p.last_sync_status === "error"
           ? "badge-error"
           : "";
-      const credsBadge = p.has_credentials
-        ? `<span class="badge badge-ok">Credentials Saved (${escapeHtml(p.username_masked || "Token")})</span>`
-        : `<span class="badge">No Credentials</span>`;
+      const localCreds = getPortalDeviceCreds(p.slug);
+      const hasLocal = Boolean(localCreds.username || localCreds.password || localCreds.session_token);
+      const credsBadge = hasLocal
+        ? `<span class="badge badge-ok">Saved on This Device (${escapeHtml(maskSecret(localCreds.username) || "Token")})</span>`
+        : `<span class="badge">No Local Credentials</span>`;
 
       return `
       <div class="card portal-card">
@@ -313,7 +369,16 @@ function renderPortals() {
       btn.disabled = true;
       btn.textContent = "Syncing...";
       try {
-        const res = await api(`/api/portals/${btn.dataset.id}/sync`, { method: "POST" });
+        const p = state.portals.find((x) => x.id === Number(btn.dataset.id));
+        const localCreds = p ? getPortalDeviceCreds(p.slug) : {};
+        const res = await api(`/api/portals/${btn.dataset.id}/sync`, {
+          method: "POST",
+          body: JSON.stringify({
+            username: localCreds.username || "",
+            password: localCreds.password || "",
+            session_token: localCreds.session_token || "",
+          }),
+        });
         const s = res.sync;
         showToast(`${s.name}: ${s.message}`, s.status);
         await refreshAll();
@@ -367,18 +432,25 @@ function openPortalModal(portalId = null) {
 
   if (isEdit) {
     const p = state.portals.find((x) => x.id === portalId);
+    const localCreds = getPortalDeviceCreds(p.slug);
     document.getElementById("portalId").value = p.id;
     document.getElementById("portalName").value = p.name;
     document.getElementById("portalAdapter").value = p.adapter_type;
     document.getElementById("portalBaseUrl").value = p.base_url || "";
     document.getElementById("portalQuery").value = p.search_query || "";
     document.getElementById("portalLocation").value = p.location || "";
-    document.getElementById("portalUsername").value = "";
-    document.getElementById("portalUsername").placeholder = p.username_masked
-      ? `Saved: ${p.username_masked} (leave blank to keep)`
-      : "Optional";
+    document.getElementById("portalUsername").value = localCreds.username || "";
+    document.getElementById("portalUsername").placeholder = localCreds.username
+      ? `Saved on device: ${maskSecret(localCreds.username)}`
+      : "Optional (stored only on this device)";
     document.getElementById("portalPassword").value = "";
+    document.getElementById("portalPassword").placeholder = localCreds.password
+      ? "Saved on device (leave blank to keep)"
+      : "Optional (stored only on this device)";
     document.getElementById("portalToken").value = "";
+    document.getElementById("portalToken").placeholder = localCreds.session_token
+      ? "Saved on device (leave blank to keep)"
+      : "Optional cookie or API token (stored only on this device)";
     document.getElementById("portalExtra").value = JSON.stringify(p.extra_config || {}, null, 2);
     document.getElementById("portalEnabled").checked = p.enabled;
   } else {
@@ -424,24 +496,33 @@ document.getElementById("portalForm").addEventListener("submit", async (e) => {
     extra_config: extraConfig,
   };
 
-  const uname = document.getElementById("portalUsername").value;
+  const uname = document.getElementById("portalUsername").value.trim();
   const pwd = document.getElementById("portalPassword").value;
-  const tok = document.getElementById("portalToken").value;
-  if (uname) payload.username = uname;
-  if (pwd) payload.password = pwd;
-  if (tok) payload.session_token = tok;
-  if (id && document.getElementById("portalClearCreds").checked) {
-    payload.clear_credentials = true;
-  }
+  const tok = document.getElementById("portalToken").value.trim();
+  const clearCreds = Boolean(id && document.getElementById("portalClearCreds").checked);
 
   try {
+    let savedPortal;
     if (id) {
-      await api(`/api/portals/${id}`, { method: "PUT", body: JSON.stringify(payload) });
-      showToast("Portal updated", "ok");
+      const res = await api(`/api/portals/${id}`, { method: "PUT", body: JSON.stringify(payload) });
+      savedPortal = res.portal;
+      showToast("Portal updated (credentials kept on this device only)", "ok");
     } else {
-      await api("/api/portals", { method: "POST", body: JSON.stringify(payload) });
-      showToast("Portal added", "ok");
+      const res = await api("/api/portals", { method: "POST", body: JSON.stringify(payload) });
+      savedPortal = res.portal;
+      showToast("Portal added (credentials kept on this device only)", "ok");
     }
+
+    if (clearCreds) {
+      clearPortalDeviceCreds(savedPortal.slug);
+    } else if (uname || pwd || tok) {
+      setPortalDeviceCreds(savedPortal.slug, {
+        username: uname,
+        password: pwd,
+        session_token: tok,
+      });
+    }
+
     closePortalModal();
     await refreshAll();
   } catch (err) {
@@ -485,7 +566,23 @@ document.getElementById("syncAllBtn").addEventListener("click", async () => {
   btn.disabled = true;
   btn.textContent = "Syncing all...";
   try {
-    const res = await api("/api/sync-all", { method: "POST" });
+    const credentials = {};
+    state.portals
+      .filter((p) => p.enabled)
+      .forEach((p) => {
+        const c = getPortalDeviceCreds(p.slug);
+        if (c.username || c.password || c.session_token) {
+          credentials[String(p.id)] = {
+            username: c.username || "",
+            password: c.password || "",
+            session_token: c.session_token || "",
+          };
+        }
+      });
+    const res = await api("/api/sync-all", {
+      method: "POST",
+      body: JSON.stringify({ credentials }),
+    });
     (res.results || []).forEach((r) => showToast(`${r.name}: ${r.message}`, r.status));
     await refreshAll();
   } catch (err) {
