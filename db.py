@@ -533,6 +533,14 @@ def list_jobs(
         return results
 
 
+def get_job(job_id: int) -> dict[str, Any] | None:
+    jobs = list_jobs(limit=500)
+    for j in jobs:
+        if j["id"] == job_id:
+            return j
+    return None
+
+
 def update_job_status(job_id: int, status: str, notes: str | None = None) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()

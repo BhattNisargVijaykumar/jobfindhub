@@ -6,11 +6,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import db
+import resume_builder
 from portals import ADAPTER_METADATA, get_adapter
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -200,6 +201,29 @@ async def update_job(job_id: int, payload: JobStatusUpdate):
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return {"job": job}
+
+
+@app.get("/api/jobs/{job_id}/resume-analysis")
+async def get_job_resume_analysis(job_id: int):
+    job = db.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {"analysis": resume_builder.analyze_resume_for_job(job)}
+
+
+@app.get("/api/jobs/{job_id}/resume.pdf")
+async def download_job_resume(job_id: int):
+    job = db.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    pdf_bytes = resume_builder.build_ats_pdf_bytes(job)
+    safe_company = "".join(c if c.isalnum() else "_" for c in (job.get("company") or "Role")).strip("_")[:30] or "Role"
+    filename = f"Nisarg_Bhatt_CV_{safe_company}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get("/api/stats")

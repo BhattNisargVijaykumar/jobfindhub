@@ -86,6 +86,105 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+const KNOWN_SKILLS = [
+  { label: "Python", re: /\bpython\b/i },
+  { label: "FastAPI", re: /\bfastapi\b/i },
+  { label: "Django", re: /\bdjango\b/i },
+  { label: "Flask", re: /\bflask\b/i },
+  { label: "Kafka", re: /\bkafka\b/i },
+  { label: "RabbitMQ", re: /\brabbitmq\b/i },
+  { label: "Redis", re: /\bredis\b/i },
+  { label: "Celery", re: /\bcelery\b/i },
+  { label: "PostgreSQL", re: /\b(postgres|postgresql)\b/i },
+  { label: "MySQL", re: /\bmysql\b/i },
+  { label: "MongoDB", re: /\bmongodb\b/i },
+  { label: "SQL", re: /\bsql\b/i },
+  { label: "NoSQL", re: /\bnosql\b/i },
+  { label: "Elasticsearch", re: /\belasticsearch\b/i },
+  { label: "GraphQL", re: /\bgraphql\b/i },
+  { label: "REST API", re: /\b(rest\s*api|restful)\b/i },
+  { label: "gRPC", re: /\bgrpc\b/i },
+  { label: "Microservices", re: /\bmicroservices?\b/i },
+  { label: "Docker", re: /\bdocker\b/i },
+  { label: "Kubernetes", re: /\b(kubernetes|k8s)\b/i },
+  { label: "AWS", re: /\baws\b/i },
+  { label: "GCP", re: /\b(gcp|google cloud)\b/i },
+  { label: "Azure", re: /\bazure\b/i },
+  { label: "Terraform", re: /\bterraform\b/i },
+  { label: "CI/CD", re: /\bci\s*\/\s*cd\b/i },
+  { label: "Git", re: /\bgit\b/i },
+  { label: "Linux", re: /\blinux\b/i },
+  { label: "JavaScript", re: /\bjavascript\b/i },
+  { label: "TypeScript", re: /\btypescript\b/i },
+  { label: "React", re: /\breact(\.js)?\b/i },
+  { label: "Next.js", re: /\bnext(\.js)?\b/i },
+  { label: "Node.js", re: /\bnode(\.js)?\b/i },
+  { label: "Go", re: /\b(golang|go\s+language)\b/i },
+  { label: "Java", re: /\bjava\b/i },
+  { label: "Spring Boot", re: /\bspring\s*boot\b/i },
+  { label: "Rust", re: /\brust\b/i },
+  { label: "C++", re: /\bc\+\+/i },
+  { label: "Machine Learning", re: /\bmachine\s+learning\b/i },
+  { label: "LLM / GenAI", re: /\b(llm|large\s+language\s+model|generative\s+ai|genai)\b/i },
+  { label: "PyTorch", re: /\bpytorch\b/i },
+  { label: "TensorFlow", re: /\btensorflow\b/i },
+  { label: "Pandas", re: /\bpandas\b/i },
+  { label: "Spark", re: /\b(spark|pyspark)\b/i },
+  { label: "Airflow", re: /\bairflow\b/i },
+  { label: "Fluent English", re: /\b(fluent\s+english|english\s+fluency|excellent\s+english|strong\s+english|proficient\s+in\s+english|c1\s+english|c2\s+english)\b/i },
+  { label: "English", re: /\benglish\b/i },
+];
+
+function extractRequirementsSummary(job) {
+  const fullText = `${job.title || ""}\n${job.description || ""}`;
+  const skills = [];
+  const seenLower = new Set();
+
+  // Match known skills & topics
+  for (const item of KNOWN_SKILLS) {
+    if (item.label === "English" && seenLower.has("fluent english")) continue;
+    if (item.re.test(fullText) && !seenLower.has(item.label.toLowerCase())) {
+      skills.push(item.label);
+      seenLower.add(item.label.toLowerCase());
+    }
+  }
+
+  // Extract years of experience if mentioned
+  const expMatch = fullText.match(/(\d+\s*\+?\s*(?:-\s*\d+\s*)?years?\s+(?:of\s+)?experience)/i);
+  if (expMatch && !seenLower.has(expMatch[1].toLowerCase())) {
+    skills.push(expMatch[1].replace(/\s+/g, " ").trim());
+    seenLower.add(expMatch[1].toLowerCase());
+  }
+
+  // Include portal tags that aren't already represented
+  for (const t of job.tags || []) {
+    const clean = String(t || "").trim();
+    if (clean && !seenLower.has(clean.toLowerCase())) {
+      skills.push(clean);
+      seenLower.add(clean.toLowerCase());
+    }
+  }
+
+  // Extract key requirement sentences/lines
+  const reqPatterns = /(must have|required|requirement|qualification|experience with|experience in|proficient in|proficiency in|knowledge of|fluent|strong understanding|familiarity with|hands-on|years of|bachelor|master's|ability to)/i;
+  const rawLines = (job.description || "")
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((s) => s.replace(/^[\s•\-*–]+/, "").trim())
+    .filter((s) => s.length >= 18 && s.length <= 220);
+
+  const highlights = [];
+  const seenLines = new Set();
+  for (const line of rawLines) {
+    if (reqPatterns.test(line) && !seenLines.has(line.toLowerCase())) {
+      highlights.push(line);
+      seenLines.add(line.toLowerCase());
+      if (highlights.length >= 5) break;
+    }
+  }
+
+  return { skills: skills.slice(0, 16), highlights };
+}
+
 // Navigation tabs
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -97,22 +196,19 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 });
 
 async function loadInitial() {
-  const [adaptersData, portalsData, statsData, profileData] = await Promise.all([
+  const [adaptersData, portalsData, statsData] = await Promise.all([
     api("/api/adapters"),
     api("/api/portals"),
     api("/api/stats"),
-    api("/api/profile"),
   ]);
   state.adapters = adaptersData.adapters;
   state.portals = portalsData.portals;
   state.stats = statsData;
-  state.profile = profileData.profile;
 
   populateAdapterSelect();
   renderPortals();
   renderPortalFilter();
   renderStats();
-  populateProfileForm();
   await loadJobs();
 }
 
@@ -228,7 +324,15 @@ function renderJobDetail() {
   }
 
   const statuses = ["new", "saved", "applied", "interview", "rejected", "archived"];
-  const tagsHtml = (job.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
+  const reqSummary = extractRequirementsSummary(job);
+
+  const reqSkillsHtml = reqSummary.skills
+    .map((s) => `<span class="req-chip">${escapeHtml(s)}</span>`)
+    .join("");
+
+  const highlightsHtml = reqSummary.highlights.length
+    ? `<ul class="req-bullets">${reqSummary.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join("")}</ul>`
+    : `<p class="muted" style="margin:6px 0 0 0;">No detailed requirement lines found in summary — review full description below or open portal.</p>`;
 
   detailEl.innerHTML = `
     <div class="detail-header">
@@ -244,7 +348,9 @@ function renderJobDetail() {
         </div>
       </div>
       <div class="detail-actions">
-        <button id="copyCoverBtn" class="btn">Copy Cover Letter</button>
+        <a id="downloadCvBtn" href="/api/jobs/${job.id}/resume.pdf" class="btn btn-success" title="Download 1-page ATS-tailored CV PDF based strictly on your real experience">
+          ⬇ Download ATS CV
+        </a>
         <a id="applyLinkBtn" href="${escapeHtml(job.apply_url || job.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
           Apply on ${escapeHtml(job.portal_name)} ↗
         </a>
@@ -260,7 +366,16 @@ function renderJobDetail() {
         .join("")}
     </div>
 
-    ${tagsHtml ? `<div class="tags-row">${tagsHtml}</div>` : ""}
+    <div class="req-summary-card">
+      <div class="req-summary-title">Requirements &amp; Skills Summary</div>
+      ${
+        reqSkillsHtml
+          ? `<div class="req-chips">${reqSkillsHtml}</div>`
+          : `<p class="muted" style="margin:4px 0;">No specific skill keywords detected in snippet.</p>`
+      }
+      <div id="atsMatchBox" class="ats-match-box">Checking ATS CV alignment...</div>
+      ${highlightsHtml}
+    </div>
 
     <div class="description-box">${escapeHtml(job.description || "No description provided. Click Apply to view on portal.")}</div>
 
@@ -272,6 +387,38 @@ function renderJobDetail() {
       </div>
     </div>
   `;
+
+  // Fetch strict ATS CV alignment (matched vs missing skills, never fabricated)
+  api(`/api/jobs/${job.id}/resume-analysis`)
+    .then((res) => {
+      const box = document.getElementById("atsMatchBox");
+      if (!box || state.selectedJobId !== job.id) return;
+      const a = res.analysis;
+      const matched = (a.matched_keywords || [])
+        .map((k) => `<span class="req-chip req-chip-match">✓ ${escapeHtml(k)}</span>`)
+        .join("");
+      const missing = (a.missing_keywords || [])
+        .map((k) => `<span class="req-chip req-chip-missing">! ${escapeHtml(k)}</span>`)
+        .join("");
+      box.innerHTML = `
+        <div class="ats-match-row">
+          <span class="muted"><strong>CV Match (Factual):</strong></span>
+          ${matched || `<span class="muted">General backend profile aligned</span>`}
+        </div>
+        ${
+          missing
+            ? `<div class="ats-match-row" style="margin-top:4px;">
+                 <span class="muted"><strong>Not in CV (not fabricated):</strong></span>
+                 ${missing}
+               </div>`
+            : ""
+        }
+      `;
+    })
+    .catch(() => {
+      const box = document.getElementById("atsMatchBox");
+      if (box) box.innerHTML = "";
+    });
 
   detailEl.querySelectorAll(".status-pill").forEach((pill) => {
     pill.addEventListener("click", async () => {
@@ -288,22 +435,6 @@ function renderJobDetail() {
     if (job.status === "new" || job.status === "saved") {
       await updateJobStatus(job.id, "applied", document.getElementById("jobNotes").value);
       showToast(`Opened ${job.portal_name} & marked as Applied`, "ok");
-    }
-  });
-
-  document.getElementById("copyCoverBtn").addEventListener("click", async () => {
-    const p = state.profile || {};
-    const tpl = p.cover_letter_template || "Hi,\n\nI am applying for {{title}} at {{company}}.";
-    const filled = tpl
-      .replaceAll("{{title}}", job.title || "")
-      .replaceAll("{{company}}", job.company || "your team")
-      .replaceAll("{{skills}}", p.skills || "")
-      .replaceAll("{{full_name}}", p.full_name || "");
-    try {
-      await navigator.clipboard.writeText(filled);
-      showToast("Cover letter copied to clipboard!", "ok");
-    } catch (_) {
-      showToast("Could not access clipboard", "error");
     }
   });
 }
@@ -528,36 +659,6 @@ document.getElementById("portalForm").addEventListener("submit", async (e) => {
   } catch (err) {
     showToast(err.message, "error");
   }
-});
-
-// Profile
-function populateProfileForm() {
-  const p = state.profile || {};
-  document.getElementById("profName").value = p.full_name || "";
-  document.getElementById("profEmail").value = p.email || "";
-  document.getElementById("profPhone").value = p.phone || "";
-  document.getElementById("profLinkedin").value = p.linkedin_url || "";
-  document.getElementById("profPortfolio").value = p.portfolio_url || "";
-  document.getElementById("profSkills").value = p.skills || "";
-  document.getElementById("profKeywords").value = p.default_keywords || "";
-  document.getElementById("profCoverLetter").value = p.cover_letter_template || "";
-}
-
-document.getElementById("profileForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const payload = {
-    full_name: document.getElementById("profName").value.trim(),
-    email: document.getElementById("profEmail").value.trim(),
-    phone: document.getElementById("profPhone").value.trim(),
-    linkedin_url: document.getElementById("profLinkedin").value.trim(),
-    portfolio_url: document.getElementById("profPortfolio").value.trim(),
-    skills: document.getElementById("profSkills").value.trim(),
-    default_keywords: document.getElementById("profKeywords").value.trim(),
-    cover_letter_template: document.getElementById("profCoverLetter").value,
-  };
-  const res = await api("/api/profile", { method: "PUT", body: JSON.stringify(payload) });
-  state.profile = res.profile;
-  showToast("Profile saved", "ok");
 });
 
 // Sync All
