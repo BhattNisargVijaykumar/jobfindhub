@@ -226,6 +226,21 @@ async def download_job_resume(job_id: int):
     )
 
 
+@app.get("/api/jobs/{job_id}/resume.docx")
+async def download_job_resume_docx(job_id: int):
+    job = db.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    docx_bytes = resume_builder.build_ats_docx_bytes(job)
+    safe_company = "".join(c if c.isalnum() else "_" for c in (job.get("company") or "Role")).strip("_")[:30] or "Role"
+    filename = f"Nisarg_Bhatt_CV_{safe_company}.docx"
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.get("/api/stats")
 async def get_stats():
     return db.get_job_stats()

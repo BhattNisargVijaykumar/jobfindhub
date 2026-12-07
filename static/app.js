@@ -348,8 +348,11 @@ function renderJobDetail() {
         </div>
       </div>
       <div class="detail-actions">
-        <a id="downloadCvBtn" href="/api/jobs/${job.id}/resume.pdf" class="btn btn-success" title="Download 1-page ATS-tailored CV PDF based strictly on your real experience">
-          ⬇ Download ATS CV
+        <a id="downloadCvBtn" href="/api/jobs/${job.id}/resume.pdf" class="btn btn-success" title="Download 1-page ATS-tailored PDF CV">
+          ⬇ PDF CV
+        </a>
+        <a id="downloadDocxBtn" href="/api/jobs/${job.id}/resume.docx" class="btn" title="Download 1-page ATS-tailored Word (.docx) CV">
+          ⬇ Word CV
         </a>
         <a id="applyLinkBtn" href="${escapeHtml(job.apply_url || job.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
           Apply on ${escapeHtml(job.portal_name)} ↗

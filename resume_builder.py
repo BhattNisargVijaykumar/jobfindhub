@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import io
 import re
 from typing import Any
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Inches, Pt, RGBColor
 from fpdf import FPDF
 
 # ---------------------------------------------------------------------------
@@ -394,3 +400,139 @@ def build_ats_pdf_bytes(job: dict[str, Any]) -> bytes:
             pdf.cell(usable_w, 3.8, _ascii_safe(f"- {edu}"), ln=1)
 
     return bytes(pdf.output())
+
+
+def _add_bottom_border(paragraph, color_hex: str = "284682") -> None:
+    p_pr = paragraph._p.get_or_add_pPr()
+    p_bdr = OxmlElement("w:pBdr")
+    bottom = OxmlElement("w:bottom")
+    bottom.set(qn("w:val"), "single")
+    bottom.set(qn("w:sz"), "6")
+    bottom.set(qn("w:space"), "2")
+    bottom.set(qn("w:color"), color_hex)
+    p_bdr.append(bottom)
+    p_pr.append(p_bdr)
+
+
+def build_ats_docx_bytes(job: dict[str, Any]) -> bytes:
+    """Render a clean, single-page ATS-friendly Word (.docx) CV tailored to the given job."""
+    analysis = analyze_resume_for_job(job)
+    doc = Document()
+
+    for section in doc.sections:
+        section.page_width = Inches(8.27)   # A4 width
+        section.page_height = Inches(11.69)  # A4 height
+        section.top_margin = Inches(0.4)
+        section.bottom_margin = Inches(0.35)
+        section.left_margin = Inches(0.5)
+        section.right_margin = Inches(0.5)
+
+    normal_style = doc.styles["Normal"]
+    normal_style.font.name = "Calibri"
+    normal_style.font.size = Pt(9.5)
+    normal_style.font.color.rgb = RGBColor(30, 30, 30)
+
+    def add_heading(title: str) -> None:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(5)
+        p.paragraph_format.space_after = Pt(2)
+        run = p.add_run(title)
+        run.bold = True
+        run.font.size = Pt(10)
+        run.font.color.rgb = RGBColor(20, 40, 80)
+        _add_bottom_border(p)
+
+    # Header
+    p_name = doc.add_paragraph()
+    p_name.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_name.paragraph_format.space_before = Pt(0)
+    p_name.paragraph_format.space_after = Pt(1)
+    r_name = p_name.add_run(BASE_CV["name"])
+    r_name.bold = True
+    r_name.font.size = Pt(15)
+    r_name.font.color.rgb = RGBColor(15, 23, 42)
+
+    p_title = doc.add_paragraph()
+    p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_title.paragraph_format.space_before = Pt(0)
+    p_title.paragraph_format.space_after = Pt(1)
+    r_title = p_title.add_run(analysis["tailored_title"])
+    r_title.bold = True
+    r_title.font.size = Pt(10)
+    r_title.font.color.rgb = RGBColor(37, 99, 235)
+
+    p_contact = doc.add_paragraph()
+    p_contact.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_contact.paragraph_format.space_before = Pt(0)
+    p_contact.paragraph_format.space_after = Pt(3)
+    r_contact = p_contact.add_run(BASE_CV["contact"])
+    r_contact.font.size = Pt(8.5)
+    r_contact.font.color.rgb = RGBColor(71, 85, 105)
+
+    # Summary
+    add_heading("PROFESSIONAL SUMMARY")
+    p_sum = doc.add_paragraph()
+    p_sum.paragraph_format.space_before = Pt(0)
+    p_sum.paragraph_format.space_after = Pt(2)
+    r_sum = p_sum.add_run(analysis["tailored_summary"])
+    r_sum.font.size = Pt(9)
+
+    # Technical Skills
+    add_heading("TECHNICAL SKILLS")
+    for grp in analysis["ordered_skill_groups"]:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(1.5)
+        r_cat = p.add_run(f"• {grp['category']}: ")
+        r_cat.bold = True
+        r_cat.font.size = Pt(8.8)
+        r_sk = p.add_run(", ".join(grp["skills"]))
+        r_sk.font.size = Pt(8.8)
+
+    # Professional Experience
+    exp = BASE_CV["experience"]
+    add_heading("PROFESSIONAL EXPERIENCE")
+    p_exp = doc.add_paragraph()
+    p_exp.paragraph_format.space_before = Pt(0)
+    p_exp.paragraph_format.space_after = Pt(2)
+    r_exp = p_exp.add_run(f"{exp['company']}  |  {exp['role']}  ({exp['period']})")
+    r_exp.bold = True
+    r_exp.font.size = Pt(9.5)
+    r_exp.font.color.rgb = RGBColor(15, 23, 42)
+
+    for b in analysis["ordered_bullets"][:7]:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(1.5)
+        p.paragraph_format.left_indent = Inches(0.12)
+        r_lead = p.add_run(f"• {b['lead']}: ")
+        r_lead.bold = True
+        r_lead.font.size = Pt(8.8)
+        r_txt = p.add_run(b["text"])
+        r_txt.font.size = Pt(8.8)
+
+    # Key Technical Projects
+    add_heading("KEY TECHNICAL PROJECTS")
+    for proj in analysis["ordered_projects"][:2]:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(1.5)
+        p.paragraph_format.left_indent = Inches(0.12)
+        r_pt = p.add_run(f"• {proj['title']} [{proj['stack']}]: ")
+        r_pt.bold = True
+        r_pt.font.size = Pt(8.8)
+        r_px = p.add_run(proj["text"])
+        r_px.font.size = Pt(8.8)
+
+    # Education
+    add_heading("EDUCATION")
+    for edu in BASE_CV["education"]:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(1)
+        r_ed = p.add_run(f"• {edu}")
+        r_ed.font.size = Pt(8.8)
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
